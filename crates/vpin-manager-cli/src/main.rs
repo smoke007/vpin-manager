@@ -798,12 +798,14 @@ fn cmd_organize(
             None
         };
 
+        let rom_name = lookup_rom_name(file);
+
         match organizer::organize_file(
             &file.path,
             profile,
             file.resource_type,
             game_name.as_deref(),
-            None,
+            rom_name.as_deref(),
             action,
             false,
         ) {
@@ -846,6 +848,46 @@ fn lookup_game_name(db: &Option<LibraryDb>, file_path: &Path) -> Option<String> 
         .iter()
         .find(|r| r.file_path == file_str.as_ref())
         .map(|r| r.game_name.clone())
+}
+
+/// Best-effort ROM (game id) for a scanned file, used for the `{rom}` path placeholder.
+///
+/// - tables: `rom_name` from the VPX metadata
+/// - backglasses: the B2S ROM identifier (stored as `game_name` in the B2S metadata)
+/// - ROM zips and colourisation files: the file name stem is the ROM id
+///   (e.g. `mm_109c.zip`, `mm_109c.cROMc`)
+/// - alt sounds: the parent folder is the ROM id when the files sit in `altsound/<rom>/`
+fn lookup_rom_name(file: &scanner::ScannedFile) -> Option<String> {
+    if let Some(meta) = file.vpx_metadata.as_ref()
+        && let Some(rom) = meta.rom_name.as_ref()
+    {
+        return Some(rom.clone());
+    }
+    if let Some(meta) = file.b2s_metadata.as_ref()
+        && let Some(rom) = meta.game_name.as_ref()
+    {
+        return Some(rom.clone());
+    }
+    match file.resource_type {
+        ResourceType::Roms | ResourceType::AltColor => Some(file.stem.clone()),
+        ResourceType::AltSound => {
+            let parent = file
+                .path
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str());
+            match parent {
+                Some(dir)
+                    if !dir.eq_ignore_ascii_case("altsound")
+                        && !dir.eq_ignore_ascii_case("alt_sound") =>
+                {
+                    Some(dir.to_string())
+                }
+                _ => Some(file.stem.clone()),
+            }
+        }
+        _ => None,
+    }
 }
 
 // --- Display helpers ---
@@ -1063,5 +1105,75 @@ impl HasResourceFields for vpin_manager_core::vpsdb::models::AltColorFile {
     }
     fn urls(&self) -> &[vpin_manager_core::vpsdb::models::ResourceUrl] {
         &self.urls
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use vpin_manager_core::b2s::B2sMetadata;
+    use vpin_manager_core::library::scanner::ScannedFile;
+    use vpin_manager_core::vpx::VpxMetadata;
+
+    fn scanned(path: &str, resource_type: ResourceType, stem: &str) -> ScannedFile {
+        ScannedFile {
+            path: PathBuf::from(path),
+            resource_type,
+            stem: stem.to_string(),
+            size: 0,
+            vpx_metadata: None,
+            b2s_metadata: None,
+        }
+    }
+
+    #[test]
+    fn rom_name_from_vpx_metadata() {
+        let mut f = scanned("/tmp/mm.vpx", ResourceType::Tables, "mm");
+        f.vpx_metadata = Some(VpxMetadata {
+            rom_name: Some("mm_109c".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(lookup_rom_name(&f).as_deref(), Some("mm_109c"));
+    }
+
+    #[test]
+    fn rom_name_from_b2s_metadata() {
+        let mut f = scanned("/tmp/mm.directb2s", ResourceType::Backglasses, "mm");
+        f.b2s_metadata = Some(B2sMetadata {
+            game_name: Some("mm_109c".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(lookup_rom_name(&f).as_deref(), Some("mm_109c"));
+    }
+
+    #[test]
+    fn rom_name_from_stem_for_roms_and_altcolor() {
+        let rom = scanned("/tmp/roms/mm_109c.zip", ResourceType::Roms, "mm_109c");
+        assert_eq!(lookup_rom_name(&rom).as_deref(), Some("mm_109c"));
+        let color = scanned("/tmp/mm_109c.cROMc", ResourceType::AltColor, "mm_109c");
+        assert_eq!(lookup_rom_name(&color).as_deref(), Some("mm_109c"));
+    }
+
+    #[test]
+    fn rom_name_from_parent_dir_for_altsound() {
+        let f = scanned(
+            "/tmp/altsound/mm_109c/sound.ogg",
+            ResourceType::AltSound,
+            "sound",
+        );
+        assert_eq!(lookup_rom_name(&f).as_deref(), Some("mm_109c"));
+        let zip = scanned(
+            "/tmp/altsound/mm_altsound.zip",
+            ResourceType::AltSound,
+            "mm_altsound",
+        );
+        assert_eq!(lookup_rom_name(&zip).as_deref(), Some("mm_altsound"));
+    }
+
+    #[test]
+    fn rom_name_none_for_other_types() {
+        let f = scanned("/tmp/table.pov", ResourceType::Pov, "table");
+        assert_eq!(lookup_rom_name(&f), None);
     }
 }

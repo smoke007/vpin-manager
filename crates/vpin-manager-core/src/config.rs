@@ -113,19 +113,17 @@ impl ExportProfile {
 
     /// Built-in VPX-standalone profile (Batocera recommended layout).
     /// Per-game structure: each game gets its own directory with all resources nested inside.
+    ///
+    /// Follows the VPX 10.9 `docs/FileLayout.md` conventions for companion folders:
+    /// colourisations live under their engine folder (`serum/<rom>`, see the extension aware
+    /// routing in the organizer), alt sounds under `altsound/<rom>`.
     pub fn vpx_standalone(base_dir: PathBuf) -> Self {
         let mut mappings = HashMap::new();
         mappings.insert(ResourceType::Tables, "{game}".to_string());
         mappings.insert(ResourceType::Backglasses, "{game}".to_string());
         mappings.insert(ResourceType::Roms, "{game}/pinmame/roms".to_string());
-        mappings.insert(
-            ResourceType::AltColor,
-            "{game}/pinmame/altcolor".to_string(),
-        );
-        mappings.insert(
-            ResourceType::AltSound,
-            "{game}/pinmame/altsound".to_string(),
-        );
+        mappings.insert(ResourceType::AltColor, "{game}/serum/{rom}".to_string());
+        mappings.insert(ResourceType::AltSound, "{game}/altsound/{rom}".to_string());
         mappings.insert(ResourceType::PupPacks, "{game}/pupvideos".to_string());
         mappings.insert(ResourceType::Sound, "{game}/music".to_string());
         mappings.insert(ResourceType::Pov, "{game}".to_string());
@@ -160,19 +158,25 @@ impl ExportProfile {
 }
 
 /// Resolve `{game}` and `{rom}` placeholders in a path template.
+/// When the ROM id is unknown, the `/{rom}` directory level is dropped instead of leaving a
+/// literal placeholder in the path.
 fn resolve_template(template: &str, ctx: &PathContext) -> String {
     let mut result = template.to_string();
     if let Some(game) = ctx.game_name {
         result = result.replace("{game}", &sanitize_dirname(game));
     }
-    if let Some(rom) = ctx.rom_name {
-        result = result.replace("{rom}", rom);
+    match ctx.rom_name {
+        Some(rom) => result = result.replace("{rom}", rom),
+        None => {
+            result = result.replace("/{rom}", "");
+            result = result.replace("{rom}", "");
+        }
     }
     result
 }
 
 /// Sanitize a name for use as a directory name.
-fn sanitize_dirname(name: &str) -> String {
+pub(crate) fn sanitize_dirname(name: &str) -> String {
     name.chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
@@ -345,11 +349,11 @@ mod tests {
         );
         assert_eq!(
             profile.resolve_path(ResourceType::AltColor, &ctx),
-            PathBuf::from("/vpx/Medieval Madness/pinmame/altcolor")
+            PathBuf::from("/vpx/Medieval Madness/serum/mm_109c")
         );
         assert_eq!(
             profile.resolve_path(ResourceType::AltSound, &ctx),
-            PathBuf::from("/vpx/Medieval Madness/pinmame/altsound")
+            PathBuf::from("/vpx/Medieval Madness/altsound/mm_109c")
         );
         assert_eq!(
             profile.resolve_path(ResourceType::PupPacks, &ctx),
@@ -372,6 +376,24 @@ mod tests {
         assert_eq!(
             profile.resolve_path(ResourceType::Tables, &ctx),
             PathBuf::from("/vpx/AC_DC_ Let There Be Rock")
+        );
+    }
+
+    #[test]
+    fn missing_rom_drops_placeholder_segment() {
+        let profile = ExportProfile::vpx_standalone(PathBuf::from("/vpx"));
+        let ctx = PathContext {
+            game_name: Some("Medieval Madness"),
+            rom_name: None,
+        };
+        // No literal "{rom}" may leak into a path.
+        assert_eq!(
+            profile.resolve_path(ResourceType::AltColor, &ctx),
+            PathBuf::from("/vpx/Medieval Madness/serum")
+        );
+        assert_eq!(
+            profile.resolve_path(ResourceType::AltSound, &ctx),
+            PathBuf::from("/vpx/Medieval Madness/altsound")
         );
     }
 

@@ -49,6 +49,40 @@ impl From<std::io::Error> for OrganizeError {
     }
 }
 
+/// VPX 10.9 serves colourisations from engine specific folders under the table folder:
+/// `serum/<rom>/` for Serum files (.cROMc, .cRZ, .cROM), `vni/<rom>/` for VNI/PAL files,
+/// and the legacy `pinmame/altcolor/<rom>/` base for PIN2DMD `.pac` files.
+fn alt_color_engine_dir(file_name: &str) -> Option<&'static str> {
+    let ext = Path::new(file_name)
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "cromc" | "crz" | "crom" => Some("serum"),
+        "vni" | "pal" => Some("vni"),
+        "pac" => Some("pinmame/altcolor"),
+        _ => None,
+    }
+}
+
+/// Resolve an AltColor destination with the 10.9 engine folder layout.
+/// Returns `None` for unknown extensions or for profiles whose AltColor mapping is not the
+/// Serum layout (`{game}/serum/{rom}`) — the plain template behaviour applies then.
+fn alt_color_destination(
+    profile: &ExportProfile,
+    ctx: &PathContext,
+    file_name: &str,
+) -> Option<PathBuf> {
+    let template = profile.mappings.get(&ResourceType::AltColor)?;
+    if !template.contains("serum") {
+        return None;
+    }
+    let engine = alt_color_engine_dir(file_name)?;
+    let rom = ctx.rom_name?;
+    let table_dir = profile.resolve_path(ResourceType::Tables, ctx);
+    Some(table_dir.join(engine).join(rom).join(file_name))
+}
+
 /// Compute the destination path for a file given a profile and resource type.
 /// For per-game profiles, `game_name` is required to resolve `{game}` placeholders.
 /// For flat profiles, `game_name` creates an optional subdirectory.
@@ -63,6 +97,11 @@ pub fn destination_path(
         game_name,
         rom_name,
     };
+    if resource_type == ResourceType::AltColor
+        && let Some(dest) = alt_color_destination(profile, &ctx, file_name)
+    {
+        return dest;
+    }
     let dest = profile.resolve_path(resource_type, &ctx);
     dest.join(file_name)
 }
@@ -223,14 +262,58 @@ mod tests {
     #[test]
     fn per_game_altcolor_nested() {
         let profile = per_game_profile(Path::new("/vpx"));
+        // Serum colourisation -> <game>/serum/<rom>/
         let dest = destination_path(
             &profile,
             ResourceType::AltColor,
-            "hook.pal",
-            Some("Hook"),
-            None,
+            "mm_109c.cROMc",
+            Some("Medieval Madness"),
+            Some("mm_109c"),
         );
-        assert_eq!(dest, PathBuf::from("/vpx/Hook/pinmame/altcolor/hook.pal"));
+        assert_eq!(
+            dest,
+            PathBuf::from("/vpx/Medieval Madness/serum/mm_109c/mm_109c.cROMc")
+        );
+        // VNI/PAL colourisation -> <game>/vni/<rom>/
+        let dest = destination_path(
+            &profile,
+            ResourceType::AltColor,
+            "mm_109c.pal",
+            Some("Medieval Madness"),
+            Some("mm_109c"),
+        );
+        assert_eq!(
+            dest,
+            PathBuf::from("/vpx/Medieval Madness/vni/mm_109c/mm_109c.pal")
+        );
+        // PIN2DMD .pac stays in the legacy pinmame/altcolor base
+        let dest = destination_path(
+            &profile,
+            ResourceType::AltColor,
+            "mm_109c.pac",
+            Some("Medieval Madness"),
+            Some("mm_109c"),
+        );
+        assert_eq!(
+            dest,
+            PathBuf::from("/vpx/Medieval Madness/pinmame/altcolor/mm_109c/mm_109c.pac")
+        );
+    }
+
+    #[test]
+    fn per_game_altsound_uses_rom_folder() {
+        let profile = per_game_profile(Path::new("/vpx"));
+        let dest = destination_path(
+            &profile,
+            ResourceType::AltSound,
+            "hook_501.zip",
+            Some("Hook"),
+            Some("hook_501"),
+        );
+        assert_eq!(
+            dest,
+            PathBuf::from("/vpx/Hook/altsound/hook_501/hook_501.zip")
+        );
     }
 
     #[test]
