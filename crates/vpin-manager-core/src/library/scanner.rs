@@ -66,6 +66,9 @@ const EXTENSION_MAP: &[(&str, ResourceType)] = &[
     ("pal", ResourceType::AltColor),
     ("vni", ResourceType::AltColor),
     ("cRZ", ResourceType::AltColor),
+    ("cROMc", ResourceType::AltColor),
+    ("cROM", ResourceType::AltColor),
+    ("pac", ResourceType::AltColor),
     // Rules
     ("pdf", ResourceType::Rules),
 ];
@@ -407,5 +410,22 @@ mod tests {
 
         let results = scan_directory(dir.path());
         assert_eq!(results.files.len(), 2);
+    }
+
+    #[test]
+    fn scan_recognizes_10_9_colourisation_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("mm_109c.cROMc"), b"fake").unwrap();
+        fs::write(dir.path().join("mm_109c.cROM"), b"fake").unwrap();
+        fs::write(dir.path().join("mm_109c.pac"), b"fake").unwrap();
+
+        let results = scan_directory(dir.path());
+        assert_eq!(results.files.len(), 3);
+        assert!(
+            results
+                .files
+                .iter()
+                .all(|f| f.resource_type == ResourceType::AltColor)
+        );
     }
 }

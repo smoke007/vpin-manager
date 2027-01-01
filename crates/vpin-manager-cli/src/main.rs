@@ -798,6 +798,18 @@ fn cmd_organize(
             None
         };
 
+        if needs_game_name && game_name.is_none() {
+            eprintln!(
+                "  SKIP {}: no game name in library (run 'import' first)",
+                file.path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("?")
+            );
+            errors += 1;
+            continue;
+        }
+
         let rom_name = lookup_rom_name(file);
 
         match organizer::organize_file(

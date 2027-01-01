@@ -123,6 +123,29 @@ pub fn match_files<'a>(files: &'a [ScannedFile], games: &'a [Game]) -> ImportRes
         }
     }
 
+    // Build a ROM id -> Games lookup from VPS DB altColorFiles: their `folder` / `file_name`
+    // fields carry the ROM (game) id a colourisation is for (e.g. "mm_109c").
+    let mut altcolor_games: std::collections::HashMap<String, Vec<&Game>> =
+        std::collections::HashMap::new();
+    for g in games {
+        for c in &g.alt_color_files {
+            if let Some(ref folder) = c.folder {
+                altcolor_games
+                    .entry(folder.to_lowercase())
+                    .or_default()
+                    .push(g);
+            }
+            if let Some(ref file_name) = c.file_name {
+                let stem = std::path::Path::new(file_name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(file_name)
+                    .to_lowercase();
+                altcolor_games.entry(stem).or_default().push(g);
+            }
+        }
+    }
+
     let mut matches = Vec::new();
     let mut unmatched = Vec::new();
 
@@ -170,6 +193,23 @@ pub fn match_files<'a>(files: &'a [ScannedFile], games: &'a [Game]) -> ImportRes
                 });
                 continue;
             }
+        }
+
+        // For alt colour files the ROM id in the file name maps directly to the VPS
+        // altColorFiles entries — match that before falling back to fuzzy name matching.
+        if file.resource_type == ResourceType::AltColor
+            && let Some(game) = altcolor_games
+                .get(&file.stem.to_lowercase())
+                .and_then(|games| games.first().copied())
+        {
+            matches.push(MatchResult {
+                file,
+                game,
+                confidence: Confidence::High,
+                score: 0.95,
+                matched_resource: None,
+            });
+            continue;
         }
 
         // Fall back to filename-based matching
@@ -541,6 +581,7 @@ fn similarity(a: &str, b: &str) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vpsdb::models::AltColorFile;
     use std::path::PathBuf;
 
     fn make_scanned(stem: &str) -> ScannedFile {
@@ -1012,5 +1053,36 @@ mod tests {
         let results = match_files(&files, &games);
         let m = &results.matches[0];
         assert!(m.matched_resource.is_none());
+    }
+
+    #[test]
+    fn altcolor_file_matched_by_vps_folder() {
+        let mut game = make_game("g1", "Medieval Madness");
+        game.alt_color_files = vec![AltColorFile {
+            id: "ac1".to_string(),
+            version: None,
+            authors: vec![],
+            urls: vec![],
+            comment: None,
+            color_type: Some("Serum".to_string()),
+            file_name: Some("mm_109c.cROMc".to_string()),
+            folder: Some("mm_109c".to_string()),
+            created_at: None,
+            updated_at: None,
+            game: None,
+        }];
+        let other = make_game("g2", "1-2-3");
+
+        let mut file = make_scanned("mm_109c");
+        file.resource_type = ResourceType::AltColor;
+        file.path = PathBuf::from("/tmp/mm_109c.cROMc");
+
+        let files = vec![file];
+        let games = vec![game, other];
+
+        let results = match_files(&files, &games);
+        assert_eq!(results.matches.len(), 1);
+        assert_eq!(results.matches[0].game.name, "Medieval Madness");
+        assert_eq!(results.matches[0].confidence, Confidence::High);
     }
 }
