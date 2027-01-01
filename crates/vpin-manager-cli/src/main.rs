@@ -127,6 +127,10 @@ enum Command {
         #[arg(long)]
         game_dirs: bool,
 
+        /// Export profile name (default: the config's active_profile)
+        #[arg(long)]
+        profile: Option<String>,
+
         /// Library name (used to look up game names for matched files)
         #[arg(long, default_value = "default")]
         library: String,
@@ -189,8 +193,9 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             dir,
             copy,
             game_dirs,
+            profile,
             library,
-        } => cmd_organize(&dir, copy, game_dirs, &library),
+        } => cmd_organize(&dir, copy, game_dirs, &library, profile.as_deref()),
     }
 }
 
@@ -728,6 +733,7 @@ fn cmd_organize(
     copy: bool,
     game_dirs: bool,
     library_name: &str,
+    profile_name: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !dir.exists() {
         return Err(format!("directory not found: {}", dir.display()).into());
@@ -735,12 +741,25 @@ fn cmd_organize(
 
     let config_path = AppConfig::default_path().ok_or("could not determine config directory")?;
     let config = AppConfig::load(&config_path)?;
-    let profile = config.active_profile().ok_or_else(|| {
-        format!(
-            "active profile '{}' not found in config",
-            config.active_profile
-        )
-    })?;
+    let profile = match profile_name {
+        Some(name) => config.profile(name).ok_or_else(|| {
+            format!(
+                "profile '{name}' not found in config (available: {})",
+                config
+                    .profiles
+                    .iter()
+                    .map(|p| p.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?,
+        None => config.active_profile().ok_or_else(|| {
+            format!(
+                "active profile '{}' not found in config",
+                config.active_profile
+            )
+        })?,
+    };
 
     // Scan directory
     println!("Scanning {}...", dir.display());

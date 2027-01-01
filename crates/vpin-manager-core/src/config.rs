@@ -231,7 +231,12 @@ impl AppConfig {
 
     /// Get the active export profile.
     pub fn active_profile(&self) -> Option<&ExportProfile> {
-        self.profiles.iter().find(|p| p.name == self.active_profile)
+        self.profile(&self.active_profile)
+    }
+
+    /// Find a configured export profile by name.
+    pub fn profile(&self, name: &str) -> Option<&ExportProfile> {
+        self.profiles.iter().find(|p| p.name == name)
     }
 
     /// Return the default config file path.
@@ -384,5 +389,13 @@ mod tests {
                 "VPX-standalone profile missing mapping for {rt}"
             );
         }
+    }
+
+    #[test]
+    fn profile_lookup_by_name() {
+        let config = AppConfig::default();
+        assert_eq!(config.profile("vpx").map(|p| p.name.as_str()), Some("vpx"));
+        assert!(config.profile("vpx-standalone").is_some());
+        assert!(config.profile("does-not-exist").is_none());
     }
 }
