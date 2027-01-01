@@ -1,7 +1,7 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// A game entry in the VPS database.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Game {
     pub id: String,
@@ -56,7 +56,7 @@ pub struct Game {
 
 /// Common resource file used by most resource types (toppers, pov, media packs,
 /// rule files, sound files, alt sound, pup packs, wheel art).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceFile {
     pub id: String,
@@ -73,7 +73,7 @@ pub struct ResourceFile {
 }
 
 /// Table file with format and table-specific fields.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableFile {
     pub id: String,
@@ -98,7 +98,7 @@ pub struct TableFile {
 }
 
 /// Backglass file with feature tags and images.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct B2sFile {
     pub id: String,
@@ -117,7 +117,7 @@ pub struct B2sFile {
 }
 
 /// ROM file with name field for ROM identifier (e.g., "hook_501").
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RomFile {
     pub id: String,
@@ -134,7 +134,7 @@ pub struct RomFile {
 }
 
 /// Alt color file with DMD-specific fields.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AltColorFile {
     pub id: String,
@@ -154,7 +154,7 @@ pub struct AltColorFile {
 }
 
 /// Tutorial file with title and optional YouTube ID.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TutorialFile {
     pub id: String,
@@ -171,14 +171,14 @@ pub struct TutorialFile {
 }
 
 /// A download URL with optional broken flag.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ResourceUrl {
     pub url: String,
     pub broken: Option<bool>,
 }
 
 /// Back-reference to the parent game.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GameRef {
     pub id: String,
     pub name: String,
@@ -200,5 +200,21 @@ impl Game {
             + self.media_pack_files.len()
             + self.rule_files.len()
             + self.sound_files.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn game_serializes_with_vps_field_names() {
+        let json =
+            r#"{"id":"g1","name":"Test Game","tableFiles":[{"id":"t1","gameFileName":"Table 1"}]}"#;
+        let game: Game = serde_json::from_str(json).unwrap();
+        let out = serde_json::to_value(&game).unwrap();
+        assert_eq!(out["id"], "g1");
+        assert_eq!(out["tableFiles"][0]["id"], "t1");
+        assert_eq!(out["tableFiles"][0]["gameFileName"], "Table 1");
     }
 }

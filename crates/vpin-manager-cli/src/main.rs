@@ -72,7 +72,12 @@ enum Command {
     /// Show details for a specific game
     Show {
         /// Game ID or name (exact match on ID, substring match on name)
+        #[arg(allow_hyphen_values = true)]
         game: String,
+
+        /// Output the full game record as JSON
+        #[arg(long)]
+        json: bool,
     },
 
     /// Show or update configuration
@@ -176,7 +181,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             };
             cmd_search(&cache_dir, &search_query, sort_order, limit)
         }
-        Command::Show { game } => cmd_show(&cache_dir, &game),
+        Command::Show { game, json } => cmd_show(&cache_dir, &game, json),
         Command::Config { path, init } => cmd_config(path, init),
         Command::Import {
             dir,
@@ -279,7 +284,11 @@ fn cmd_search(
 
 // --- Show ---
 
-fn cmd_show(cache_dir: &Path, game_query: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn cmd_show(
+    cache_dir: &Path,
+    game_query: &str,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let vpsdb = VpsDb::new(cache_dir.to_path_buf());
     let games = vpsdb.load_cached()?;
 
@@ -291,6 +300,18 @@ fn cmd_show(cache_dir: &Path, game_query: &str) -> Result<(), Box<dyn std::error
             .iter()
             .filter(|g| g.name.to_lowercase().contains(&lower))
             .collect();
+        if json {
+            if matches.len() > 1 {
+                let ids: Vec<String> = matches
+                    .iter()
+                    .map(|g| format!("{} ({})", g.id, g.name))
+                    .collect();
+                return Err(
+                    format!("multiple games match '{game_query}': {}", ids.join(", ")).into(),
+                );
+            }
+            return Err(format!("no game found matching '{game_query}'").into());
+        }
         if matches.len() > 1 {
             println!("Multiple games match '{game_query}':");
             for g in &matches {
@@ -307,6 +328,11 @@ fn cmd_show(cache_dir: &Path, game_query: &str) -> Result<(), Box<dyn std::error
         }
         return Ok(());
     };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(game)?);
+        return Ok(());
+    }
 
     println!("{}", game.name);
     println!("{}", "=".repeat(game.name.len()));
@@ -856,7 +882,10 @@ fn print_table_files(tables: &[vpin_manager_core::vpsdb::models::TableFile]) {
         let ver = t.version.as_deref().unwrap_or("-");
         let authors = t.authors.join(", ");
         let features = format_features(&t.features);
-        println!("  [{fmt}] v{ver} by {authors}");
+        println!("  [{fmt}] v{ver} by {authors} | id: {}", t.id);
+        if let Some(ref file_name) = t.game_file_name {
+            println!("    File name: {file_name}");
+        }
         if !features.is_empty() {
             println!("    Features: {features}");
         }
@@ -889,9 +918,9 @@ where
         let authors = item.authors().join(", ");
         let extra_str = extra(item);
         if extra_str.is_empty() {
-            println!("  v{ver} by {authors}");
+            println!("  v{ver} by {authors} | id: {}", item.id());
         } else {
-            println!("  v{ver} by {authors} ({extra_str})");
+            println!("  v{ver} by {authors} ({extra_str}) | id: {}", item.id());
         }
         for url in item.urls() {
             let broken = if url.broken == Some(true) {
@@ -917,7 +946,7 @@ fn print_tutorial_section(tutorials: &[vpin_manager_core::vpsdb::models::Tutoria
     for t in tutorials {
         let title = t.title.as_deref().unwrap_or("Untitled");
         let authors = t.authors.join(", ");
-        println!("  {title} by {authors}");
+        println!("  {title} by {authors} | id: {}", t.id);
         if let Some(ref yt) = t.youtube_id {
             println!("    -> https://www.youtube.com/watch?v={yt}");
         }
@@ -994,12 +1023,16 @@ fn parse_sort_order(s: &str) -> Result<SortOrder, Box<dyn std::error::Error>> {
 }
 
 trait HasResourceFields {
+    fn id(&self) -> &str;
     fn version(&self) -> Option<&str>;
     fn authors(&self) -> &[String];
     fn urls(&self) -> &[vpin_manager_core::vpsdb::models::ResourceUrl];
 }
 
 impl HasResourceFields for vpin_manager_core::vpsdb::models::ResourceFile {
+    fn id(&self) -> &str {
+        &self.id
+    }
     fn version(&self) -> Option<&str> {
         self.version.as_deref()
     }
@@ -1012,6 +1045,9 @@ impl HasResourceFields for vpin_manager_core::vpsdb::models::ResourceFile {
 }
 
 impl HasResourceFields for vpin_manager_core::vpsdb::models::B2sFile {
+    fn id(&self) -> &str {
+        &self.id
+    }
     fn version(&self) -> Option<&str> {
         self.version.as_deref()
     }
@@ -1024,6 +1060,9 @@ impl HasResourceFields for vpin_manager_core::vpsdb::models::B2sFile {
 }
 
 impl HasResourceFields for vpin_manager_core::vpsdb::models::RomFile {
+    fn id(&self) -> &str {
+        &self.id
+    }
     fn version(&self) -> Option<&str> {
         self.version.as_deref()
     }
@@ -1036,6 +1075,9 @@ impl HasResourceFields for vpin_manager_core::vpsdb::models::RomFile {
 }
 
 impl HasResourceFields for vpin_manager_core::vpsdb::models::AltColorFile {
+    fn id(&self) -> &str {
+        &self.id
+    }
     fn version(&self) -> Option<&str> {
         self.version.as_deref()
     }
